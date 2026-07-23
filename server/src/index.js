@@ -322,6 +322,18 @@ wss.on('connection', (ws) => {
         break;
       }
 
+      case 'bubble_scale': {
+        if (!msg.payload || !room.isEditable(sheetId)) break;
+        const bubble = room.scaleBubble(sheetId, msg.payload.id, msg.payload.scale, me.history);
+        if (!bubble) break;
+        broadcast({
+          type: 'bubble_scale',
+          payload: { id: bubble.id, scale: bubble.scale, sheetId },
+        }, ws);
+        sendHistory(ws, me, sheetId);
+        break;
+      }
+
       case 'strokes_erase': {
         const ids = msg.payload?.ids;
         if (!Array.isArray(ids) || !room.isEditable(sheetId)) break;
@@ -422,6 +434,7 @@ wss.on('connection', (ws) => {
   function finishSheetCreate() {
     vote = null;
     const sheet = room.createSheet();
+    broadcast({ type: 'sheet_vote_end', payload: { rejected: false } });
     broadcast({
       type: 'sheets',
       payload: {

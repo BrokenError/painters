@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Painters</title>
-  <link rel="stylesheet" href="/styles.css?v=6">
+  <link rel="stylesheet" href="/styles.css?v=7">
 </head>
 <body>
   <div id="login-screen" class="screen">
@@ -40,9 +40,9 @@
         <span>Кисть</span>
         <input type="range" id="brush-size" min="1" max="40" value="3" />
       </label>
-      <label class="size-wrap" title="Размер текста">
-        <span>Текст</span>
-        <input type="range" id="text-size" min="12" max="72" value="18" />
+      <label class="size-wrap" title="Масштаб выбранного облачка">
+        <span>Облачко</span>
+        <input type="range" id="bubble-scale" min="50" max="250" value="100" />
       </label>
       <div class="toolbar-spacer"></div>
       <div class="presence">
@@ -87,6 +87,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=6" type="module"></script>
+  <script src="/app.js?v=7" type="module"></script>
 </body>
 </html>

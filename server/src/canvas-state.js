@@ -53,6 +53,11 @@ export function createUserHistory() {
 export class RoomState {
   constructor() {
     this.sheets = [createSheet(1)];
+    this.opSeq = 1;
+  }
+
+  nextOrder() {
+    return this.opSeq++;
   }
 
   get lastSheet() {
@@ -113,7 +118,7 @@ export class RoomState {
     const sheet = this.getSheet(sheetId);
     if (!sheet || !this.isEditable(sheetId)) return null;
     const id = stroke.id || uuidv4();
-    const entry = { ...stroke, id };
+    const entry = { ...stroke, id, order: stroke.order ?? this.nextOrder() };
     sheet.strokes.push(entry);
     this.pushUserHistory(userHistory, { type: 'stroke_add', sheetId, stroke: entry });
     return entry;
@@ -123,7 +128,7 @@ export class RoomState {
     const sheet = this.getSheet(sheetId);
     if (!sheet || !this.isEditable(sheetId)) return null;
     const id = fill.id || uuidv4();
-    const entry = { ...fill, id };
+    const entry = { ...fill, id, order: fill.order ?? this.nextOrder() };
     sheet.fills.push(entry);
     this.pushUserHistory(userHistory, { type: 'fill_add', sheetId, fill: entry });
     return entry;
@@ -144,7 +149,11 @@ export class RoomState {
     const sheet = this.getSheet(sheetId);
     if (!sheet || !this.isEditable(sheetId)) return null;
     const id = bubble.id || uuidv4();
-    const entry = { ...bubble, id };
+    const entry = {
+      ...bubble,
+      id,
+      scale: typeof bubble.scale === 'number' ? bubble.scale : 1,
+    };
     sheet.bubbles.push(entry);
     this.pushUserHistory(userHistory, { type: 'bubble_add', sheetId, bubble: entry });
     return entry;
@@ -164,6 +173,42 @@ export class RoomState {
       id,
       from: prev,
       to: { x, y },
+    });
+    return bubble;
+  }
+
+  scaleBubble(sheetId, id, scale, userHistory) {
+    const sheet = this.getSheet(sheetId);
+    if (!sheet || !this.isEditable(sheetId)) return null;
+    const bubble = sheet.bubbles.find((b) => b.id === id);
+    if (!bubble) return null;
+    const prev = bubble.scale ?? 1;
+    const next = Math.min(3, Math.max(0.5, Number(scale) || 1));
+    bubble.scale = next;
+    this.pushUserHistory(userHistory, {
+      type: 'bubble_scale',
+      sheetId,
+      id,
+      from: prev,
+      to: next,
+    });
+    return bubble;
+  }
+
+  scaleBubble(sheetId, id, scale, userHistory) {
+    const sheet = this.getSheet(sheetId);
+    if (!sheet || !this.isEditable(sheetId)) return null;
+    const bubble = sheet.bubbles.find((b) => b.id === id);
+    if (!bubble) return null;
+    const prev = bubble.scale ?? 1;
+    const next = Math.min(3, Math.max(0.5, Number(scale) || 1));
+    bubble.scale = next;
+    this.pushUserHistory(userHistory, {
+      type: 'bubble_scale',
+      sheetId,
+      id,
+      from: prev,
+      to: next,
     });
     return bubble;
   }
@@ -198,6 +243,11 @@ export class RoomState {
           bubble.x = action.from.x;
           bubble.y = action.from.y;
         }
+        break;
+      }
+      case 'bubble_scale': {
+        const bubble = sheet.bubbles.find((b) => b.id === action.id);
+        if (bubble) bubble.scale = action.from;
         break;
       }
       default:
@@ -239,6 +289,11 @@ export class RoomState {
           bubble.x = action.to.x;
           bubble.y = action.to.y;
         }
+        break;
+      }
+      case 'bubble_scale': {
+        const bubble = sheet.bubbles.find((b) => b.id === action.id);
+        if (bubble) bubble.scale = action.to;
         break;
       }
       default:

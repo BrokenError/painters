@@ -120,20 +120,29 @@ await test('sheet view is local', async () => {
   b.ws.close();
 });
 
-await test('proposer can cancel vote', async () => {
+await test('sheet create closes vote for everyone', async () => {
   const a = await openWs();
   const b = await openWs();
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timeout')), 5000);
-    a.ws.addEventListener('message', (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.type === 'sheet_vote') {
-        a.ws.send(JSON.stringify({ type: 'sheet_vote_cancel' }));
-      }
-      if (msg.type === 'sheet_vote_end') {
+    const timer = setTimeout(() => reject(new Error('timeout')), 8000);
+    let aEnd = false;
+    let bEnd = false;
+    const maybeDone = () => {
+      if (aEnd && bEnd) {
         clearTimeout(timer);
         resolve();
       }
+    };
+    a.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'sheet_vote_end') { aEnd = true; maybeDone(); }
+    });
+    b.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'sheet_vote') {
+        b.ws.send(JSON.stringify({ type: 'sheet_vote', payload: { approve: true } }));
+      }
+      if (msg.type === 'sheet_vote_end') { bEnd = true; maybeDone(); }
     });
     a.ws.send(JSON.stringify({ type: 'sheet_propose' }));
   });

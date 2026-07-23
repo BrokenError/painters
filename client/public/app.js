@@ -33,7 +33,7 @@ let canRedo = false;
 let currentTool = 'draw';
 let currentColor = '#000000';
 let brushSizePx = 3;
-let textSizePx = 18;
+let selectedBubbleId = null;
 let isDrawing = false;
 let currentStroke = null;
 let pendingBubblePos = null;
@@ -45,7 +45,15 @@ let pinchStartDist = null;
 let pinchStartScale = 1;
 let voteState = null;
 let cursorThrottle = 0;
+let pendingCursor = null;
+let cursorRaf = null;
 let pointers = new Map();
+let composeReady = false;
+
+const composeCanvas = document.createElement('canvas');
+const composeCtx = composeCanvas.getContext('2d', { willReadFrequently: true });
+composeCanvas.width = BOARD_W;
+composeCanvas.height = BOARD_H;
 
 const loginScreen = document.getElementById('login-screen');
 const canvasScreen = document.getElementById('canvas-screen');
@@ -72,7 +80,7 @@ const btnSave = document.getElementById('btn-save');
 const colorPicker = document.getElementById('color-picker');
 const colorHex = document.getElementById('color-hex');
 const brushSize = document.getElementById('brush-size');
-const textSize = document.getElementById('text-size');
+const bubbleScale = document.getElementById('bubble-scale');
 const textInputBar = document.getElementById('text-input-bar');
 const bubbleTextInput = document.getElementById('bubble-text-input');
 const bubbleCancel = document.getElementById('bubble-cancel');
@@ -129,7 +137,22 @@ function setColor(value) {
 colorPicker.addEventListener('input', () => setColor(colorPicker.value));
 colorHex.addEventListener('change', () => setColor(colorHex.value));
 brushSize.addEventListener('input', () => { brushSizePx = Number(brushSize.value); });
-textSize.addEventListener('input', () => { textSizePx = Number(textSize.value); });
+bubbleScale.addEventListener('input', () => {
+  if (!selectedBubbleId || !editable) return;
+  const scale = Number(bubbleScale.value) / 100;
+  scaleBubbleLocal(selectedBubbleId, scale);
+  send({ type: 'bubble_scale', payload: { id: selectedBubbleId, scale } });
+});
+
+document.getElementById('people-count').addEventListener('click', (e) => {
+  e.stopPropagation();
+  peopleListEl.classList.toggle('open');
+});
+document.getElementById('my-name').addEventListener('click', (e) => {
+  e.stopPropagation();
+  peopleListEl.classList.toggle('open');
+});
+document.addEventListener('click', () => peopleListEl.classList.remove('open'));
 
 function clearSession() {
   token = null;
@@ -209,7 +232,11 @@ function resizeCanvas() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  redrawAll();
+  if (composeReady) blitCompose();
+  else {
+    rebuildCompose();
+    blitCompose();
+  }
   layoutBubbles();
 }
 
@@ -394,11 +421,13 @@ function applyCanvas(snapshot) {
   remoteFills.length = 0;
   bubblesLayer.innerHTML = '';
   bubbles.clear();
+  selectedBubbleId = null;
   for (const stroke of snapshot.strokes || []) {
     remoteStrokes.set(stroke.id, { ...stroke, points: [...(stroke.points || [])] });
   }
   for (const fill of snapshot.fills || []) remoteFills.push({ ...fill });
-  redrawAll();
+  rebuildCompose();
+  blitCompose();
   for (const bubble of snapshot.bubbles || []) addBubble(bubble);
 }
 
@@ -430,10 +459,8 @@ function handleMessage(msg) {
     case 'sheets':
       sheets = msg.payload.sheets || [];
       lastSheetId = msg.payload.lastSheetId;
+      hideVote();
       renderSheetTabs();
-      // Do NOT force switch for others. Only auto-switch for the viewer if they are on
-      // a sheet that just became locked? Keep current view. If they click new sheet themselves OK.
-      // If currently viewing last sheet before create, stay on old (now locked) unless user switches.
       editable = viewingSheetId === lastSheetId;
       readonlyBadge.classList.toggle('hidden', editable);
       break;
@@ -458,7 +485,8 @@ function handleMessage(msg) {
     case 'fill':
       if (msg.payload?.sheetId === viewingSheetId) {
         remoteFills.push({ ...msg.payload });
-        redrawAll();
+        applyFloodFillOn(composeCtx, msg.payload.x, msg.payload.y, msg.payload.color);
+        blitCompose();
       }
       break;
     case 'bubble_add':
@@ -466,6 +494,9 @@ function handleMessage(msg) {
       break;
     case 'bubble_move':
       if (msg.payload?.sheetId === viewingSheetId) moveBubble(msg.payload.id, msg.payload.x, msg.payload.y);
+      break;
+    case 'bubble_scale':
+      if (msg.payload?.sheetId === viewingSheetId) scaleBubbleLocal(msg.payload.id, msg.payload.scale);
       break;
     case 'strokes_erase':
       if (msg.payload?.sheetId === viewingSheetId) removeStrokes(msg.payload.ids);
@@ -504,36 +535,72 @@ function hideVote() {
 }
 
 function redrawAll() {
+  rebuildCompose();
+  blitCompose();
+}
+
+function blitCompose(extraStroke = null) {
+  const dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, BOARD_W, BOARD_H);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, BOARD_W, BOARD_H);
-  for (const stroke of remoteStrokes.values()) drawStroke(stroke);
-  for (const fill of remoteFills) applyFloodFill(fill.x, fill.y, fill.color);
+  ctx.drawImage(composeCanvas, 0, 0);
+  if (extraStroke) drawStrokeOn(ctx, extraStroke);
+}
+
+function orderedDrawables() {
+  const items = [];
+  for (const stroke of remoteStrokes.values()) {
+    items.push({ kind: 'stroke', order: stroke.order ?? 0, stroke });
+  }
+  for (const fill of remoteFills) {
+    items.push({ kind: 'fill', order: fill.order ?? 0, fill });
+  }
+  items.sort((a, b) => a.order - b.order);
+  return items;
+}
+
+function rebuildCompose() {
+  composeCtx.setTransform(1, 0, 0, 1, 0, 0);
+  composeCtx.clearRect(0, 0, BOARD_W, BOARD_H);
+  composeCtx.fillStyle = '#ffffff';
+  composeCtx.fillRect(0, 0, BOARD_W, BOARD_H);
+  composeCtx.lineCap = 'round';
+  composeCtx.lineJoin = 'round';
+
+  for (const item of orderedDrawables()) {
+    if (item.kind === 'stroke') drawStrokeOn(composeCtx, item.stroke);
+    else applyFloodFillOn(composeCtx, item.fill.x, item.fill.y, item.fill.color);
+  }
+  composeReady = true;
 }
 
 function strokeWidthPx(stroke) {
   return Math.max(1, (stroke.width || brushWidthNorm()) * BOARD_W);
 }
 
-function drawStroke(stroke) {
+function drawStrokeOn(target, stroke) {
   if (!stroke.points?.length) return;
   const points = stroke.points.map(fromNorm);
-  ctx.save();
-  ctx.strokeStyle = stroke.color || '#000';
-  ctx.lineWidth = strokeWidthPx(stroke);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  ctx.moveTo(points[0].x, points[0].y);
-  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+  target.save();
+  target.strokeStyle = stroke.color || '#000';
+  target.fillStyle = stroke.color || '#000';
+  target.lineWidth = strokeWidthPx(stroke);
+  target.lineCap = 'round';
+  target.lineJoin = 'round';
+  target.beginPath();
+  target.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) target.lineTo(points[i].x, points[i].y);
   if (points.length === 1) {
-    ctx.arc(points[0].x, points[0].y, strokeWidthPx(stroke) / 2, 0, Math.PI * 2);
-    ctx.fillStyle = stroke.color || '#000';
-    ctx.fill();
+    target.arc(points[0].x, points[0].y, strokeWidthPx(stroke) / 2, 0, Math.PI * 2);
+    target.fill();
   } else {
-    ctx.stroke();
+    target.stroke();
   }
-  ctx.restore();
+  target.restore();
+}
+
+function drawStroke(stroke) {
+  drawStrokeOn(ctx, stroke);
 }
 
 function hexToRgba(hex) {
@@ -553,24 +620,21 @@ function colorsMatch(a, i, b, tol = 8) {
     && Math.abs(a[i + 3] - b[3]) <= tol;
 }
 
-function applyFloodFill(nx, ny, colorHexValue) {
+function applyFloodFillOn(target, nx, ny, colorHexValue) {
   const x0 = Math.floor(nx * BOARD_W);
   const y0 = Math.floor(ny * BOARD_H);
   if (x0 < 0 || y0 < 0 || x0 >= BOARD_W || y0 >= BOARD_H) return;
 
-  const dpr = window.devicePixelRatio || 1;
-  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const image = target.getImageData(0, 0, BOARD_W, BOARD_H);
   const data = image.data;
-  const w = canvas.width;
-  const h = canvas.height;
-  const sx = Math.floor(x0 * dpr);
-  const sy = Math.floor(y0 * dpr);
-  const start = (sy * w + sx) * 4;
-  const target = [data[start], data[start + 1], data[start + 2], data[start + 3]];
+  const w = BOARD_W;
+  const h = BOARD_H;
+  const start = (y0 * w + x0) * 4;
+  const targetColor = [data[start], data[start + 1], data[start + 2], data[start + 3]];
   const fill = hexToRgba(colorHexValue);
   if (colorsMatch(data, start, fill, 0)) return;
 
-  const stack = [[sx, sy]];
+  const stack = [[x0, y0]];
   const seen = new Uint8Array(w * h);
 
   while (stack.length) {
@@ -579,7 +643,7 @@ function applyFloodFill(nx, ny, colorHexValue) {
     const idx = y * w + x;
     if (seen[idx]) continue;
     const i = idx * 4;
-    if (!colorsMatch(data, i, target)) continue;
+    if (!colorsMatch(data, i, targetColor)) continue;
     seen[idx] = 1;
     data[i] = fill[0];
     data[i + 1] = fill[1];
@@ -588,29 +652,31 @@ function applyFloodFill(nx, ny, colorHexValue) {
     stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
   }
 
-  ctx.putImageData(image, 0, 0);
+  target.putImageData(image, 0, 0);
 }
 
 function startRemoteStroke(payload) {
   remoteStrokes.set(payload.id, { ...payload, points: [...(payload.points || [])] });
-  redrawAll();
+  blitCompose(payload);
 }
 
 function addRemotePoint(payload) {
   const stroke = remoteStrokes.get(payload.strokeId);
   if (!stroke) return;
   stroke.points.push({ x: payload.x, y: payload.y });
-  redrawAll();
+  blitCompose(stroke);
 }
 
 function finishRemoteStroke(payload) {
   remoteStrokes.set(payload.id, { ...payload, points: [...(payload.points || [])] });
-  redrawAll();
+  drawStrokeOn(composeCtx, payload);
+  blitCompose();
 }
 
 function removeStrokes(ids) {
   for (const id of ids) remoteStrokes.delete(id);
-  redrawAll();
+  rebuildCompose();
+  blitCompose();
 }
 
 function distanceToSegment(px, py, ax, ay, bx, by) {
@@ -681,10 +747,29 @@ function updateRemoteCursor(payload) {
 }
 
 function emitCursor(norm, visible = true) {
-  const now = Date.now();
-  if (visible && now - cursorThrottle < 40) return;
-  cursorThrottle = now;
-  send({ type: 'cursor_move', payload: { x: norm.x, y: norm.y, visible } });
+  pendingCursor = { x: norm.x, y: norm.y, visible };
+  if (cursorRaf) return;
+  cursorRaf = requestAnimationFrame(() => {
+    cursorRaf = null;
+    if (!pendingCursor) return;
+    const now = Date.now();
+    if (pendingCursor.visible && now - cursorThrottle < 33) return;
+    cursorThrottle = now;
+    const payload = pendingCursor;
+    pendingCursor = null;
+    // Direct send without forcing sheetId overwrite issues — use raw ws
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
+        type: 'cursor_move',
+        payload: {
+          sheetId: viewingSheetId,
+          x: payload.x,
+          y: payload.y,
+          visible: payload.visible,
+        },
+      }));
+    }
+  });
 }
 
 function setTool(tool) {
@@ -711,6 +796,11 @@ function onPointerDown(e) {
   activePointerId = e.pointerId;
   try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
 
+  if (selectedBubbleId && currentTool !== 'text') {
+    selectedBubbleId = null;
+    layoutBubbles();
+  }
+
   const boardPt = getBoardPoint(e);
   const norm = toNorm(boardPt);
 
@@ -729,9 +819,10 @@ function onPointerDown(e) {
   emitCursor(norm, true);
 
   if (currentTool === 'fill') {
-    const fill = { id: createId(), x: norm.x, y: norm.y, color: currentColor };
+    const fill = { id: createId(), x: norm.x, y: norm.y, color: currentColor, order: Date.now() };
     remoteFills.push(fill);
-    redrawAll();
+    applyFloodFillOn(composeCtx, fill.x, fill.y, fill.color);
+    blitCompose();
     send({ type: 'fill', payload: fill });
     return;
   }
@@ -758,7 +849,7 @@ function onPointerDown(e) {
     points: [norm],
   };
   remoteStrokes.set(currentStroke.id, currentStroke);
-  redrawAll();
+  blitCompose(currentStroke);
   send({
     type: 'stroke_start',
     payload: {
@@ -798,7 +889,7 @@ function onPointerMove(e) {
   const last = currentStroke.points[currentStroke.points.length - 1];
   if (Math.hypot(norm.x - last.x, norm.y - last.y) < MIN_POINT_DIST_NORM) return;
   currentStroke.points.push(norm);
-  redrawAll();
+  blitCompose(currentStroke);
   send({ type: 'stroke_point', payload: { strokeId: currentStroke.id, x: norm.x, y: norm.y } });
 }
 
@@ -816,7 +907,9 @@ function onPointerUp(e) {
   }
 
   if (isDrawing && currentTool !== 'eraser' && currentStroke) {
+    drawStrokeOn(composeCtx, currentStroke);
     send({ type: 'stroke_end', payload: { ...currentStroke } });
+    blitCompose();
   }
 
   isDrawing = false;
@@ -879,8 +972,7 @@ voteNo.addEventListener('click', () => {
 btnSave.addEventListener('click', async () => {
   const sheet = sheets.find((s) => s.id === viewingSheetId);
   const title = sheet?.title || 'Лист';
-  // Ensure latest paint
-  redrawAll();
+  blitCompose();
   layoutBubbles();
 
   // Compose board + bubbles onto export canvas
@@ -890,21 +982,22 @@ btnSave.addEventListener('click', async () => {
   const ex = exportCanvas.getContext('2d');
   ex.fillStyle = '#fff';
   ex.fillRect(0, 0, BOARD_W, BOARD_H);
-  ex.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, BOARD_W, BOARD_H);
+  ex.drawImage(composeCanvas, 0, 0);
 
   for (const b of bubbles.values()) {
     const local = fromNorm({ x: b.x, y: b.y });
-    const fontSize = b.fontSize || 18;
+    const scale = b.scale ?? 1;
+    const fontSize = 18 * scale;
     ex.font = `${fontSize}px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif`;
-    const padding = 10;
+    const padding = 10 * scale;
     const text = b.text || '';
     const metrics = ex.measureText(text);
-    const tw = Math.min(220, metrics.width + padding * 2);
+    const tw = Math.min(220 * scale, metrics.width + padding * 2);
     const th = fontSize * 1.4 + padding * 2;
     ex.fillStyle = '#fff';
     ex.strokeStyle = '#111';
     ex.lineWidth = 2;
-    roundRect(ex, local.x, local.y, tw, th, 12);
+    roundRect(ex, local.x, local.y, tw, th, 12 * scale);
     ex.fill();
     ex.stroke();
     ex.fillStyle = '#111';
@@ -957,9 +1050,10 @@ bubbleTextInput.addEventListener('keydown', (e) => {
       text: bubbleTextInput.value.trim(),
       x: pendingBubblePos?.x ?? 0.2,
       y: pendingBubblePos?.y ?? 0.2,
-      fontSize: textSizePx,
+      scale: 1,
     };
     addBubble(bubble);
+    selectBubble(bubble.id);
     send({ type: 'bubble_add', payload: bubble });
     textInputBar.classList.add('hidden');
     bubbleTextInput.value = '';
@@ -982,8 +1076,25 @@ function layoutBubbles() {
     const local = fromNorm({ x: b.x, y: b.y });
     b.el.style.left = `${local.x}px`;
     b.el.style.top = `${local.y}px`;
-    b.el.style.fontSize = `${b.fontSize || 18}px`;
+    b.el.style.transform = `scale(${b.scale ?? 1})`;
+    b.el.style.transformOrigin = 'top left';
+    b.el.classList.toggle('selected', b.id === selectedBubbleId);
   }
+}
+
+function scaleBubbleLocal(id, scale) {
+  const b = bubbles.get(id);
+  if (!b) return;
+  b.scale = scale;
+  layoutBubbles();
+  if (id === selectedBubbleId) bubbleScale.value = String(Math.round(scale * 100));
+}
+
+function selectBubble(id) {
+  selectedBubbleId = id;
+  const b = bubbles.get(id);
+  if (b) bubbleScale.value = String(Math.round((b.scale ?? 1) * 100));
+  layoutBubbles();
 }
 
 function addBubble(data) {
@@ -992,9 +1103,8 @@ function addBubble(data) {
   el.className = 'bubble';
   el.textContent = data.text;
   el.dataset.id = data.id;
-  el.style.fontSize = `${data.fontSize || 18}px`;
   bubblesLayer.appendChild(el);
-  bubbles.set(data.id, { ...data, el });
+  bubbles.set(data.id, { ...data, scale: data.scale ?? 1, el });
   layoutBubbles();
   makeBubbleDraggable(el, data.id);
 }
@@ -1010,7 +1120,9 @@ function moveBubble(id, x, y) {
 function makeBubbleDraggable(el, id) {
   let dragging = false;
   el.addEventListener('pointerdown', (e) => {
-    if (!editable || currentTool === 'hand') return;
+    if (currentTool === 'hand') return;
+    selectBubble(id);
+    if (!editable) return;
     dragging = true;
     el.classList.add('dragging');
     try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
