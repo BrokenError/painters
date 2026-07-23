@@ -1,0 +1,14 @@
+{
+  "name": "painters",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "npm install --prefix server && node scripts/setup-env.js",
+    "dev": "npm run setup && npm run start --prefix server",
+    "start": "npm run start --prefix server",
+    "docker:up": "npm run setup && docker compose up --build",
+    "docker:down": "docker compose down",
+    "test": "node scripts/test.js"
+  }
+}

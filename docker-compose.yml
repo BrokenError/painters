@@ -1,0 +1,16 @@
+services:
+  painters:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "0.0.0.0:${PORT:-3000}:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      SAVES_DIR: /app/saves
+    volumes:
+      - ./saves:/app/saves
+    restart: unless-stopped

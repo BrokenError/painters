@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Painters</title>
+  <link rel="stylesheet" href="/styles.css?v=6">
+</head>
+<body>
+  <div id="login-screen" class="screen">
+    <div class="login-card">
+      <h1>Painters</h1>
+      <p class="subtitle">Совместное рисование в локальной сети</p>
+      <form id="login-form">
+        <input type="password" id="password-input" placeholder="Введите пароль" autocomplete="off" required />
+        <button type="submit" id="login-btn">Войти</button>
+      </form>
+      <p id="login-error" class="error hidden"></p>
+      <p id="join-url" class="join-url"></p>
+    </div>
+  </div>
+
+  <div id="canvas-screen" class="screen hidden">
+    <div class="toolbar">
+      <button class="tool-btn active" id="tool-draw" type="button" title="Кисть">✏️</button>
+      <button class="tool-btn" id="tool-fill" type="button" title="Заливка">🪣</button>
+      <button class="tool-btn" id="tool-eraser" type="button" title="Ластик">🧹</button>
+      <button class="tool-btn" id="tool-text" type="button" title="Текст">💬</button>
+      <button class="tool-btn" id="tool-hand" type="button" title="Рука">✋</button>
+      <div class="toolbar-divider"></div>
+      <button class="tool-btn" id="btn-undo" type="button" title="Отменить своё действие" disabled>↶</button>
+      <button class="tool-btn" id="btn-redo" type="button" title="Вернуть своё действие" disabled>↷</button>
+      <button class="tool-btn" id="btn-save" type="button" title="Сохранить лист">💾</button>
+      <div class="toolbar-divider"></div>
+      <label class="color-wrap" title="Цвет RGB">
+        <input type="color" id="color-picker" value="#000000" />
+      </label>
+      <input type="text" id="color-hex" class="color-hex" value="#000000" maxlength="7" />
+      <label class="size-wrap" title="Размер кисти">
+        <span>Кисть</span>
+        <input type="range" id="brush-size" min="1" max="40" value="3" />
+      </label>
+      <label class="size-wrap" title="Размер текста">
+        <span>Текст</span>
+        <input type="range" id="text-size" min="12" max="72" value="18" />
+      </label>
+      <div class="toolbar-spacer"></div>
+      <div class="presence">
+        <span id="my-name" class="my-name"></span>
+        <span id="people-count" class="people-count">1</span>
+        <div id="people-list" class="people-list"></div>
+      </div>
+      <span id="status" class="status">Подключение…</span>
+    </div>
+
+    <div id="canvas-wrapper">
+      <div id="board">
+        <canvas id="canvas"></canvas>
+        <div id="bubbles-layer"></div>
+        <div id="cursors-layer"></div>
+      </div>
+      <div id="readonly-badge" class="readonly-badge hidden">Только просмотр</div>
+    </div>
+
+    <div class="sheet-bar">
+      <div id="sheet-tabs" class="sheet-tabs"></div>
+      <button id="btn-new-sheet" class="sheet-add" type="button" title="Новый лист">+</button>
+    </div>
+
+    <div id="text-input-bar" class="text-input-bar hidden">
+      <input type="text" id="bubble-text-input" placeholder="Текст + Enter" maxlength="200" />
+      <button id="bubble-cancel" type="button">✕</button>
+    </div>
+  </div>
+
+  <div id="vote-modal" class="modal hidden">
+    <div class="modal-card">
+      <h2>Новый лист?</h2>
+      <p id="vote-message" class="modal-text"></p>
+      <p class="modal-warning">После согласия текущий лист сохранится и его уже нельзя будет изменить.</p>
+      <div id="vote-progress" class="vote-progress"></div>
+      <div class="modal-actions">
+        <button id="vote-yes" type="button" class="btn-primary">Согласен</button>
+        <button id="vote-no" type="button" class="btn-ghost">Отклонить / Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js?v=6" type="module"></script>
+</body>
+</html>
